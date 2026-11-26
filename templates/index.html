@@ -1,0 +1,764 @@
+<!-- <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Conveyor SCADA Dashboard</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #121212; color: #e0e0e0; margin: 0; padding: 20px; }
+        h1 { text-align: center; color: #ffffff; border-bottom: 2px solid #333; padding-bottom: 10px; }
+        
+        .grid-container { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; max-width: 1200px; margin: auto; }
+        .card { background-color: #1e1e1e; padding: 20px; border-radius: 8px; border: 1px solid #333; }
+        .card h2 { margin-top: 0; color: #4caf50; font-size: 1.2rem; border-bottom: 1px solid #333; padding-bottom: 5px; }
+        
+        .btn-group { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+        button { padding: 12px; font-size: 16px; border: none; border-radius: 4px; cursor: pointer; color: white; font-weight: bold; transition: 0.2s; }
+        .btn-start { background-color: #2e7d32; } .btn-start:hover { background-color: #1b5e20; }
+        .btn-stop { background-color: #f57c00; } .btn-stop:hover { background-color: #e65100; }
+        .btn-estop { background-color: #d32f2f; grid-column: span 2; font-size: 18px; padding: 15px;} .btn-estop:hover { background-color: #b71c1c; }
+        .btn-reset { background-color: #546e7a; grid-column: span 2; } .btn-reset:hover { background-color: #37474f; }
+        
+        .status-box { background: #000; padding: 10px; border-radius: 5px; font-family: monospace; font-size: 1.1rem; margin-bottom: 10px; }
+        .text-green { color: #00e676; }
+        .text-red { color: #ff1744; animation: blinker 1s linear infinite;}
+        .text-blue { color: #29b6f6; }
+        @keyframes blinker { 50% { opacity: 0; } }
+
+        .slider-container { margin-bottom: 15px; }
+        .slider-label { display: flex; justify-content: space-between; font-size: 0.9rem; margin-bottom: 5px; color: #bbb; }
+        input[type=range] { width: 100%; cursor: pointer; }
+
+        .counter-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; text-align: center; margin-bottom: 20px; }
+        .counter-box { background: #2c2c2c; padding: 15px; border-radius: 5px; }
+        .counter-box h3 { margin: 0; font-size: 2rem; }
+        .blue-cnt { color: #448aff; } .green-cnt { color: #69f0ae; } .waste-cnt { color: #9e9e9e; }
+    </style>
+</head>
+<body>
+
+    <h1>Smart Conveyor Control Center</h1>
+    
+    <div class="grid-container">
+        
+        <div class="card">
+            <h2>System Control & Status</h2>
+            <div class="status-box">State: <span id="ui-state">OFFLINE</span></div>
+            <div class="status-box">Mode: <span id="ui-mode" class="text-blue">AUTO</span></div>
+            <div class="status-box">Status: <span id="ui-msg">Waiting...</span></div>
+            
+            <div style="margin-top: 15px; margin-bottom: 15px;">
+                <label style="margin-right:10px;">Select Mode:</label>
+                <input type="radio" name="mode" value="AUTO" onchange="setMode('AUTO')"> Auto
+                <input type="radio" name="mode" value="MANUAL" onchange="setMode('MANUAL')"> Manual
+            </div>
+
+            <div class="btn-group">
+                <button class="btn-start" onclick="socket.emit('btn_start')">START</button>
+                <button class="btn-stop" onclick="socket.emit('btn_stop')">STOP</button>
+                <button class="btn-estop" onclick="socket.emit('btn_estop')">🚨 EMERGENCY STOP</button>
+                <button class="btn-reset" onclick="socket.emit('btn_reset')">Reset System</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Live Production Metrics</h2>
+            <div class="counter-grid">
+                <div class="counter-box"><h3 id="cnt-blue" class="blue-cnt">0</h3><small>Blue</small></div>
+                <div class="counter-box"><h3 id="cnt-green" class="green-cnt">0</h3><small>Green</small></div>
+                <div class="counter-box"><h3 id="cnt-waste" class="waste-cnt">0</h3><small>Waste</small></div>
+            </div>
+            <div style="width: 80%; margin: auto;"><canvas id="pieChart"></canvas></div>
+        </div>
+
+        <div class="card">
+            <h2>Parameter Tuning</h2>
+            
+            <div class="slider-container">
+                <div class="slider-label"><span>Entry Conveyor Speed (%)</span><span id="val-entry">100</span></div>
+                <input type="range" min="0" max="100" value="100" id="in-entry" onchange="updateSetting('entry_speed', this.value)">
+            </div>
+
+            <div class="slider-container">
+                <div class="slider-label"><span>Exit Conveyor Speed (%)</span><span id="val-exit">100</span></div>
+                <input type="range" min="0" max="100" value="100" id="in-exit" onchange="updateSetting('exit_speed', this.value)">
+            </div>
+
+            <div class="slider-container">
+                <div class="slider-label"><span>Sorter 1 Travel Delay (sec)</span><span id="val-s1">1.8</span></div>
+                <input type="range" min="0" max="5.0" step="0.1" value="1.8" onchange="updateSetting('s1_delay', this.value)">
+            </div>
+
+            <div class="slider-container">
+                <div class="slider-label"><span>Sorter 2 Travel Delay (sec)</span><span id="val-s2">3.6</span></div>
+                <input type="range" min="0" max="8.0" step="0.1" value="3.6" onchange="updateSetting('s2_delay', this.value)">
+            </div>
+
+            <div class="slider-container">
+                <div class="slider-label"><span>Sorter Active Duration (sec)</span><span id="val-dur">2.0</span></div>
+                <input type="range" min="0.5" max="5.0" step="0.1" value="2.0" onchange="updateSetting('sorter_duration', this.value)">
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        const socket = io();
+
+        const ctx = document.getElementById('pieChart').getContext('2d');
+        const pieChart = new Chart(ctx, {
+            type: 'doughnut', 
+            data: {
+                labels: ['Blue', 'Green', 'Waste'],
+                datasets: [{ data: [0, 0, 0], backgroundColor: ['#448aff', '#69f0ae', '#9e9e9e'], borderColor: '#1e1e1e', borderWidth: 2 }]
+            },
+            options: { plugins: { legend: { labels: { color: '#e0e0e0' } } }, cutout: '60%' }
+        });
+
+        socket.on('telemetry_update', function(data) {
+            
+            // Sync UI State
+            const stateEl = document.getElementById('ui-state');
+            if (data.state.estop_active) {
+                stateEl.innerText = "E-STOP TRIPPED";
+                stateEl.className = "text-red";
+            } else if (data.state.running) {
+                stateEl.innerText = "RUNNING";
+                stateEl.className = "text-green";
+            } else {
+                stateEl.innerText = "STOPPED";
+                stateEl.className = "";
+            }
+
+            document.getElementById('ui-mode').innerText = data.state.mode;
+            document.getElementById('ui-msg').innerText = data.state.status_msg;
+
+            // Sync Radio Buttons with Physical Switch
+            if (data.state.mode === "AUTO") {
+                document.querySelector('input[name="mode"][value="AUTO"]').checked = true;
+            } else {
+                document.querySelector('input[name="mode"][value="MANUAL"]').checked = true;
+            }
+
+            // Sync Counters
+            document.getElementById('cnt-blue').innerText = data.counts.blue;
+            document.getElementById('cnt-green').innerText = data.counts.green;
+            document.getElementById('cnt-waste').innerText = data.counts.waste;
+
+            pieChart.data.datasets[0].data = [data.counts.blue, data.counts.green, data.counts.waste];
+            pieChart.update();
+
+            // Sync Slider text
+            document.getElementById('val-entry').innerText = data.settings.entry_speed;
+            document.getElementById('val-exit').innerText = data.settings.exit_speed;
+            document.getElementById('val-s1').innerText = data.settings.s1_delay;
+            document.getElementById('val-s2').innerText = data.settings.s2_delay;
+            document.getElementById('val-dur').innerText = data.settings.sorter_duration;
+        });
+
+        function setMode(modeValue) { socket.emit('set_mode', { mode: modeValue }); }
+        function updateSetting(settingKey, settingValue) { socket.emit('update_setting', { key: settingKey, value: settingValue }); }
+    </script>
+</body>
+</html>
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Apex Telemetry SCADA</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { --bg: #0d1117; --card: #161b22; --accent: #00f2fe; --green: #00e676; --red: #ff1744; --text: #c9d1d9; }
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background-color: var(--bg); color: var(--text); margin: 0; padding: 20px; }
+        h1 { text-align: center; color: white; letter-spacing: 2px; border-bottom: 1px solid #30363d; padding-bottom: 10px; text-transform: uppercase;}
+        
+        .grid-container { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; max-width: 1400px; margin: auto; }
+        .card { background-color: var(--card); padding: 20px; border-radius: 8px; border: 1px solid #30363d; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        .card h2 { margin-top: 0; color: var(--accent); font-size: 1.1rem; border-bottom: 1px solid #30363d; padding-bottom: 5px; text-transform: uppercase; }
+        
+        /* Buttons */
+        .btn-group { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+        button { padding: 12px; font-size: 14px; border: none; border-radius: 4px; cursor: pointer; color: white; font-weight: bold; text-transform: uppercase; transition: 0.2s; }
+        .btn-start { background-color: #238636; border: 1px solid #2ea043; } .btn-start:hover { background-color: #2ea043; }
+        .btn-stop { background-color: #d29922; border: 1px solid #e3b341;} .btn-stop:hover { background-color: #e3b341; }
+        .btn-estop { background-color: #da3633; grid-column: span 2; padding: 15px; font-size: 16px; border: 1px solid #f85149; box-shadow: 0 0 10px rgba(218, 54, 51, 0.4);} 
+        .btn-reset { background-color: #21262d; grid-column: span 2; border: 1px solid #30363d; } .btn-reset:hover { background-color: #30363d; }
+        
+        /* Typography & States */
+        .status-box { background: #010409; padding: 10px; border-radius: 5px; font-family: 'Consolas', monospace; font-size: 1rem; margin-bottom: 10px; border: 1px solid #30363d;}
+        .text-green { color: var(--green); text-shadow: 0 0 5px rgba(0,230,118,0.5); }
+        .text-red { color: var(--red); animation: blinker 1s linear infinite; text-shadow: 0 0 5px rgba(255,23,68,0.5);}
+        .text-blue { color: var(--accent); }
+        @keyframes blinker { 50% { opacity: 0; } }
+
+        /* Sliders */
+        .slider-container { margin-bottom: 15px; }
+        .slider-label { display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 5px; color: #8b949e; }
+        input[type=range] { width: 100%; cursor: pointer; accent-color: var(--accent); }
+
+        /* Throughput Stats */
+        .counter-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; text-align: center; margin-bottom: 15px; }
+        .counter-box { background: #010409; padding: 15px; border-radius: 5px; border: 1px solid #30363d; }
+        .counter-box h3 { margin: 0; font-size: 1.8rem; font-family: 'Consolas', monospace;}
+        .blue-cnt { color: #58a6ff; } .green-cnt { color: #3fb950; } .waste-cnt { color: #8b949e; }
+        
+        .throughput-box { display: flex; justify-content: space-between; align-items: center; background: #010409; padding: 10px 15px; border-radius: 5px; border: 1px solid #30363d; margin-bottom: 15px; }
+        .throughput-box h3 { margin: 0; font-size: 1.5rem; color: var(--accent); font-family: 'Consolas', monospace;}
+        select { background: #21262d; color: white; border: 1px solid #30363d; padding: 5px; border-radius: 4px; }
+
+        /* Animated Conveyor Visualizers */
+        .belt-label { font-size: 0.8rem; color: #8b949e; margin-bottom: 5px; text-transform: uppercase; }
+        .conveyor-track { height: 30px; background: repeating-linear-gradient(90deg, #21262d, #21262d 15px, #30363d 15px, #30363d 30px); border-radius: 4px; border: 1px solid #000; margin-bottom: 15px; overflow: hidden; position: relative;}
+        .belt-animation { width: 200%; height: 100%; background: repeating-linear-gradient(90deg, #21262d, #21262d 20px, #30363d 20px, #30363d 40px); animation: moveBelt linear infinite; animation-play-state: paused;}
+        @keyframes moveBelt { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+        .speed-overlay { position: absolute; right: 10px; top: 5px; font-family: 'Consolas', monospace; color: var(--accent); font-size: 0.8rem; background: rgba(0,0,0,0.5); padding: 2px 5px; border-radius: 3px;}
+
+        /* Terminal Log */
+        .terminal { background: #010409; border: 1px solid #30363d; border-radius: 5px; height: 300px; overflow-y: auto; padding: 10px; font-family: 'Consolas', monospace; font-size: 0.85rem; line-height: 1.4; }
+        .log-entry { margin: 0 0 4px 0; border-bottom: 1px dashed #21262d; padding-bottom: 2px;}
+        .log-time { color: #8b949e; }
+        .log-type-INFO { color: #58a6ff; } .log-type-ACTION { color: #d29922; } .log-type-PROCESS { color: #3fb950; } .log-type-CRITICAL { color: #ff1744; } .log-type-STATE { color: #bc8cff; }
+    </style>
+</head>
+<body>
+
+    <h1>Apex Telemetry Dashboard</h1>
+    
+    <div class="grid-container">
+        
+        <div>
+            <div class="card" style="margin-bottom: 20px;">
+                <h2>System Controls</h2>
+                <div class="status-box">State: <span id="ui-state">OFFLINE</span></div>
+                <div class="status-box">Mode: <span id="ui-mode" class="text-blue">AUTO</span></div>
+                
+                <div style="margin-top: 15px; margin-bottom: 15px;">
+                    <label style="margin-right:10px;">Command Mode:</label>
+                    <input type="radio" name="mode" value="AUTO" onchange="setMode('AUTO')"> Auto
+                    <input type="radio" name="mode" value="MANUAL" onchange="setMode('MANUAL')"> Manual
+                </div>
+
+                <div class="btn-group">
+                    <button class="btn-start" onclick="socket.emit('btn_start')">System Start</button>
+                    <button class="btn-stop" onclick="socket.emit('btn_stop')">System Stop</button>
+                    <button class="btn-estop" onclick="socket.emit('btn_estop')">🚨 EMERGENCY STOP</button>
+                    <button class="btn-reset" onclick="socket.emit('btn_reset')">Reset Factory Logic</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Parameter Tuning</h2>
+                <div class="slider-container">
+                    <div class="slider-label"><span>Entry Velocity (%)</span><span id="val-entry">100</span></div>
+                    <input type="range" min="0" max="100" value="100" id="in-entry" onchange="updateSetting('entry_speed', this.value)">
+                </div>
+                <div class="slider-container">
+                    <div class="slider-label"><span>Exit Velocity (%)</span><span id="val-exit">100</span></div>
+                    <input type="range" min="0" max="100" value="100" id="in-exit" onchange="updateSetting('exit_speed', this.value)">
+                </div>
+                <div class="slider-container">
+                    <div class="slider-label"><span>Sorter 1 Actuation Delay (sec)</span><span id="val-s1">1.8</span></div>
+                    <input type="range" min="0.5" max="5.0" step="0.1" value="1.8" onchange="updateSetting('s1_delay', this.value)">
+                </div>
+                <div class="slider-container">
+                    <div class="slider-label"><span>Sorter 2 Actuation Delay (sec)</span><span id="val-s2">3.6</span></div>
+                    <input type="range" min="0.5" max="8.0" step="0.1" value="3.6" onchange="updateSetting('s2_delay', this.value)">
+                </div>
+            </div>
+        </div>
+
+        <div>
+            <div class="card" style="margin-bottom: 20px;">
+                <h2>Live Visualizers</h2>
+                <div class="belt-label">Main Entry Belt</div>
+                <div class="conveyor-track">
+                    <div class="belt-animation" id="anim-entry"></div>
+                    <div class="speed-overlay" id="txt-entry-spd">0%</div>
+                </div>
+                
+                <div class="belt-label">Main Exit Belt</div>
+                <div class="conveyor-track">
+                    <div class="belt-animation" id="anim-exit"></div>
+                    <div class="speed-overlay" id="txt-exit-spd">0%</div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Production Efficiency</h2>
+                
+                <div class="throughput-box">
+                    <div>
+                        <div style="font-size: 0.8rem; color:#8b949e; text-transform: uppercase;">Factory Throughput</div>
+                        <h3 id="ui-throughput">0.0</h3>
+                    </div>
+                    <select id="time-scale" onchange="calculateThroughput()">
+                        <option value="60">Per Minute</option>
+                        <option value="3600">Per Hour</option>
+                    </select>
+                </div>
+
+                <div class="counter-grid">
+                    <div class="counter-box"><h3 id="cnt-blue" class="blue-cnt">0</h3><small>Blue</small></div>
+                    <div class="counter-box"><h3 id="cnt-green" class="green-cnt">0</h3><small>Green</small></div>
+                    <div class="counter-box"><h3 id="cnt-waste" class="waste-cnt">0</h3><small>Waste</small></div>
+                </div>
+                
+                <div style="width: 70%; margin: auto;"><canvas id="pieChart"></canvas></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Factory Event Terminal</h2>
+            <div class="status-box" style="margin-bottom: 15px; border-color: var(--accent);">
+                Sensor Data: <span id="ui-msg" style="color:var(--text);">Waiting...</span>
+            </div>
+            
+            <div class="terminal" id="terminal-log">
+                </div>
+        </div>
+
+    </div>
+
+    <script>
+        const socket = io();
+        let globalUptime = 0;
+        let globalTotal = 0;
+
+        const ctx = document.getElementById('pieChart').getContext('2d');
+        const pieChart = new Chart(ctx, {
+            type: 'doughnut', 
+            data: { labels: ['Blue', 'Green', 'Waste'], datasets: [{ data: [0, 0, 0], backgroundColor: ['#58a6ff', '#3fb950', '#8b949e'], borderColor: '#161b22', borderWidth: 3 }] },
+            options: { plugins: { legend: { display: false } }, cutout: '75%' }
+        });
+
+        // Function to convert 0-100% UI speed to CSS Animation duration (lower is faster)
+        function updateBeltAnimation(elementId, speedPercent, isRunning) {
+            const el = document.getElementById(elementId);
+            if (!isRunning || speedPercent === 0) {
+                el.style.animationPlayState = 'paused';
+            } else {
+                el.style.animationPlayState = 'running';
+                // At 100% speed, animation takes 1 second. At 10% speed, it takes 10 seconds.
+                const duration = 100 / speedPercent; 
+                el.style.animationDuration = `${duration}s`;
+            }
+        }
+
+        function calculateThroughput() {
+            const multiplier = parseInt(document.getElementById('time-scale').value);
+            const displayEl = document.getElementById('ui-throughput');
+            
+            if (globalUptime < 1 || globalTotal === 0) {
+                displayEl.innerText = "0.0";
+            } else {
+                // Rate = (Total Items / Seconds Running) * Multiplier (60 for Min, 3600 for Hour)
+                const rate = (globalTotal / globalUptime) * multiplier;
+                displayEl.innerText = rate.toFixed(1);
+            }
+        }
+
+        socket.on('telemetry_update', function(data) {
+            
+            // Sync UI State
+            const stateEl = document.getElementById('ui-state');
+            if (data.state.estop_active) {
+                stateEl.innerText = "E-STOP TRIPPED";
+                stateEl.className = "text-red";
+            } else if (data.state.running) {
+                stateEl.innerText = "RUNNING";
+                stateEl.className = "text-green";
+            } else {
+                stateEl.innerText = "STOPPED";
+                stateEl.className = "";
+            }
+
+            document.getElementById('ui-mode').innerText = data.state.mode;
+            document.getElementById('ui-msg').innerText = data.state.status_msg;
+
+            // Sync Radio Buttons
+            if (data.state.mode === "AUTO") {
+                document.querySelector('input[name="mode"][value="AUTO"]').checked = true;
+            } else {
+                document.querySelector('input[name="mode"][value="MANUAL"]').checked = true;
+            }
+
+            // Update Counters & Chart
+            document.getElementById('cnt-blue').innerText = data.counts.blue;
+            document.getElementById('cnt-green').innerText = data.counts.green;
+            document.getElementById('cnt-waste').innerText = data.counts.waste;
+            pieChart.data.datasets[0].data = [data.counts.blue, data.counts.green, data.counts.waste];
+            pieChart.update();
+
+            // Store global variables for local math
+            globalUptime = data.state.uptime;
+            globalTotal = data.counts.total;
+            calculateThroughput();
+
+            // Sync Settings & Visualizers
+            const entrySpd = data.settings.entry_speed;
+            const exitSpd = data.settings.exit_speed;
+            
+            document.getElementById('val-entry').innerText = entrySpd;
+            document.getElementById('val-exit').innerText = exitSpd;
+            document.getElementById('val-s1').innerText = data.settings.s1_delay;
+            document.getElementById('val-s2').innerText = data.settings.s2_delay;
+
+            document.getElementById('txt-entry-spd').innerText = `${entrySpd}%`;
+            document.getElementById('txt-exit-spd').innerText = `${exitSpd}%`;
+
+            updateBeltAnimation('anim-entry', entrySpd, data.state.running && !data.state.estop_active);
+            updateBeltAnimation('anim-exit', exitSpd, data.state.running && !data.state.estop_active);
+
+            // Render Terminal Logs
+            const terminal = document.getElementById('terminal-log');
+            terminal.innerHTML = ""; // Clear current
+            data.state.logs.forEach(log => {
+                // Parse the log to colorize the [LEVEL] tag
+                const match = log.match(/\[(.*?)\] \[(.*?)\] (.*)/);
+                if (match) {
+                    const time = match[1]; const type = match[2]; const msg = match[3];
+                    terminal.innerHTML += `<div class="log-entry"><span class="log-time">[${time}]</span> <span class="log-type-${type}">[${type}]</span> ${msg}</div>`;
+                }
+            });
+        });
+
+        function setMode(modeValue) { socket.emit('set_mode', { mode: modeValue }); }
+        function updateSetting(settingKey, settingValue) { socket.emit('update_setting', { key: settingKey, value: settingValue }); }
+    </script>
+</body>
+</html> -->
+
+
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Sorting Station</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { --bg: #0d1117; --card: #161b22; --accent: #00f2fe; --green: #00e676; --red: #ff1744; --text: #c9d1d9; }
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background-color: var(--bg); color: var(--text); margin: 0; padding: 20px; }
+        h1 { text-align: center; color: white; letter-spacing: 2px; border-bottom: 1px solid #30363d; padding-bottom: 10px; text-transform: uppercase;}
+        
+        .grid-container { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; max-width: 1400px; margin: auto; }
+        .card { background-color: var(--card); padding: 20px; border-radius: 8px; border: 1px solid #30363d; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        .card h2 { margin-top: 0; color: var(--accent); font-size: 1.1rem; border-bottom: 1px solid #30363d; padding-bottom: 5px; text-transform: uppercase; }
+        
+        /* Buttons */
+        .btn-group { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+        button { padding: 12px; font-size: 14px; border: none; border-radius: 4px; cursor: pointer; color: white; font-weight: bold; text-transform: uppercase; transition: 0.2s; }
+        .btn-start { background-color: #238636; border: 1px solid #2ea043; } .btn-start:hover { background-color: #2ea043; }
+        .btn-stop { background-color: #d29922; border: 1px solid #e3b341;} .btn-stop:hover { background-color: #e3b341; }
+        .btn-estop { background-color: #da3633; grid-column: span 2; padding: 15px; font-size: 16px; border: 1px solid #f85149; box-shadow: 0 0 10px rgba(218, 54, 51, 0.4);} 
+        .btn-reset { background-color: #21262d; grid-column: span 2; border: 1px solid #30363d; } .btn-reset:hover { background-color: #30363d; }
+        
+        /* Typography & States */
+        .status-box { background: #010409; padding: 10px; border-radius: 5px; font-family: 'Consolas', monospace; font-size: 1rem; margin-bottom: 10px; border: 1px solid #30363d;}
+        .text-green { color: var(--green); text-shadow: 0 0 5px rgba(0,230,118,0.5); }
+        .text-red { color: var(--red); animation: blinker 1s linear infinite; text-shadow: 0 0 5px rgba(255,23,68,0.5);}
+        .text-blue { color: var(--accent); }
+        @keyframes blinker { 50% { opacity: 0; } }
+
+        /* Sliders */
+        .slider-container { margin-bottom: 15px; }
+        .slider-label { display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 5px; color: #8b949e; }
+        input[type=range] { width: 100%; cursor: pointer; accent-color: var(--accent); }
+
+        /* Throughput Stats */
+        .counter-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; text-align: center; margin-bottom: 15px; }
+        .counter-box { background: #010409; padding: 15px; border-radius: 5px; border: 1px solid #30363d; }
+        .counter-box h3 { margin: 0; font-size: 1.8rem; font-family: 'Consolas', monospace;}
+        .blue-cnt { color: #58a6ff; } .green-cnt { color: #3fb950; } .waste-cnt { color: #8b949e; }
+        
+        .throughput-box { display: flex; justify-content: space-between; align-items: center; background: #010409; padding: 10px 15px; border-radius: 5px; border: 1px solid #30363d; margin-bottom: 15px; }
+        .throughput-box h3 { margin: 0; font-size: 1.5rem; color: var(--accent); font-family: 'Consolas', monospace;}
+        select { background: #21262d; color: white; border: 1px solid #30363d; padding: 5px; border-radius: 4px; outline: none;}
+
+        /* Animated Conveyor Visualizers */
+        .belt-layout { display: flex; gap: 15px; margin-bottom: 20px;}
+        .belt-column { flex: 1; }
+        .belt-label { font-size: 0.8rem; color: #8b949e; margin-bottom: 5px; text-transform: uppercase; text-align: center;}
+        .conveyor-track { height: 40px; background: repeating-linear-gradient(90deg, #21262d, #21262d 15px, #30363d 15px, #30363d 30px); border-radius: 4px; border: 1px solid #000; overflow: hidden; position: relative;}
+        .belt-animation { width: 200%; height: 100%; background: repeating-linear-gradient(90deg, #21262d, #21262d 20px, #30363d 20px, #30363d 40px); animation: moveBelt linear infinite; animation-play-state: paused;}
+        @keyframes moveBelt { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+        .speed-overlay { position: absolute; right: 5px; bottom: 5px; font-family: 'Consolas', monospace; color: var(--accent); font-size: 0.75rem; background: rgba(0,0,0,0.7); padding: 2px 5px; border-radius: 3px; z-index: 20;}
+
+        /* Dynamic Product Boxes */
+        .product-box { position: absolute; top: 8px; width: 24px; height: 24px; border-radius: 3px; box-shadow: inset 0 0 8px rgba(0,0,0,0.5), 2px 2px 5px rgba(0,0,0,0.6); z-index: 10; left: -30px;}
+        .box-blue { background: linear-gradient(135deg, #58a6ff, #1f6feb); border: 1px solid #a5d6ff;}
+        .box-green { background: linear-gradient(135deg, #3fb950, #238636); border: 1px solid #7ee787;}
+        .box-waste { background: linear-gradient(135deg, #8b949e, #484f58); border: 1px solid #c9d1d9;}
+        @keyframes slideBox { 0% { left: -30px; } 100% { left: 100%; } }
+
+        /* Terminal Log */
+        .terminal { background: #010409; border: 1px solid #30363d; border-radius: 5px; height: 350px; overflow-y: auto; padding: 10px; font-family: 'Consolas', monospace; font-size: 0.85rem; line-height: 1.4; }
+        .log-entry { margin: 0 0 4px 0; border-bottom: 1px dashed #21262d; padding-bottom: 2px;}
+        .log-time { color: #8b949e; }
+        .log-type-INFO { color: #58a6ff; } .log-type-ACTION { color: #d29922; } .log-type-PROCESS { color: #3fb950; } .log-type-CRITICAL { color: #ff1744; } .log-type-STATE { color: #bc8cff; }
+    </style>
+</head>
+<body>
+
+    <div class="grid-container">
+        
+        <div>
+            <div class="card" style="margin-bottom: 20px;">
+                <h2>System Controls</h2>
+                <div class="status-box">State: <span id="ui-state">OFFLINE</span></div>
+                <div class="status-box">Mode: <span id="ui-mode" class="text-blue">AUTO</span></div>
+                
+                <div style="margin-top: 15px; margin-bottom: 15px;">
+                    <label style="margin-right:10px;">Command Mode:</label>
+                    <input type="radio" name="mode" value="AUTO" onchange="setMode('AUTO')"> Auto
+                    <input type="radio" name="mode" value="MANUAL" onchange="setMode('MANUAL')"> Manual
+                </div>
+
+                <div class="btn-group">
+                    <button class="btn-start" onclick="socket.emit('btn_start')">System Start</button>
+                    <button class="btn-stop" onclick="socket.emit('btn_stop')">System Stop</button>
+                    <button class="btn-estop" onclick="socket.emit('btn_estop')">🚨 EMERGENCY STOP</button>
+                    <button class="btn-reset" onclick="socket.emit('btn_reset')">Reset Factory Logic</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Parameter Tuning</h2>
+                <div class="slider-container">
+                    <div class="slider-label"><span>Entry Velocity (%)</span><span id="val-entry">100</span></div>
+                    <input type="range" min="0" max="100" value="100" id="in-entry" onchange="updateSetting('entry_speed', this.value)">
+                </div>
+                <div class="slider-container">
+                    <div class="slider-label"><span>Exit Velocity (%)</span><span id="val-exit">100</span></div>
+                    <input type="range" min="0" max="100" value="100" id="in-exit" onchange="updateSetting('exit_speed', this.value)">
+                </div>
+                <div class="slider-container">
+                    <div class="slider-label"><span>Sorter 1 Actuation Delay (sec)</span><span id="val-s1">1.8</span></div>
+                    <input type="range" min="0" max="5.0" step="0.1" value="1.8" onchange="updateSetting('s1_delay', this.value)">
+                </div>
+                <div class="slider-container">
+                    <div class="slider-label"><span>Sorter 2 Actuation Delay (sec)</span><span id="val-s2">3.6</span></div>
+                    <input type="range" min="0" max="8.0" step="0.1" value="3.6" onchange="updateSetting('s2_delay', this.value)">
+                </div>
+                <div class="slider-container">
+                    <div class="slider-label"><span>Sorter Active Duration (sec)</span><span id="val-dur">2.0</span></div>
+                    <input type="range" min="0" max="5.0" step="0.1" value="2.0" id="in-dur" onchange="updateSetting('sorter_duration', this.value)">
+                </div>
+            </div>
+        </div>
+
+        <div>
+            <div class="card" style="margin-bottom: 20px;">
+                <h2>Live Belt Visualizers</h2>
+                
+                <div class="belt-layout">
+                    <div class="belt-column">
+                        <div class="belt-label">Entry Line</div>
+                        <div class="conveyor-track" id="track-entry">
+                            <div class="belt-animation" id="anim-entry"></div>
+                            <div class="speed-overlay" id="txt-entry-spd">0%</div>
+                        </div>
+                    </div>
+                    <div class="belt-column">
+                        <div class="belt-label">Exit Line</div>
+                        <div class="conveyor-track" id="track-exit">
+                            <div class="belt-animation" id="anim-exit"></div>
+                            <div class="speed-overlay" id="txt-exit-spd">0%</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Production Efficiency</h2>
+                
+                <div class="throughput-box">
+                    <div>
+                        <div style="font-size: 0.8rem; color:#8b949e; text-transform: uppercase;">Factory Throughput</div>
+                        <h3 id="ui-throughput">0.0</h3>
+                    </div>
+                    <select id="time-scale" onchange="calculateThroughput()">
+                        <option value="60">Per Minute</option>
+                        <option value="3600">Per Hour</option>
+                    </select>
+                </div>
+
+                <div class="counter-grid">
+                    <div class="counter-box"><h3 id="cnt-blue" class="blue-cnt">0</h3><small>Blue</small></div>
+                    <div class="counter-box"><h3 id="cnt-green" class="green-cnt">0</h3><small>Green</small></div>
+                    <div class="counter-box"><h3 id="cnt-waste" class="waste-cnt">0</h3><small>Waste</small></div>
+                </div>
+                
+                <div style="width: 70%; margin: auto;"><canvas id="pieChart"></canvas></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Factory Event Terminal</h2>
+            <div class="status-box" style="margin-bottom: 15px; border-color: var(--accent);">
+                Sensor Data: <span id="ui-msg" style="color:var(--text);">Waiting...</span>
+            </div>
+            
+            <div class="terminal" id="terminal-log">
+                </div>
+        </div>
+
+    </div>
+
+    <script>
+        const socket = io();
+        let globalUptime = 0;
+        let globalTotal = 0;
+        
+        // Track previous counts to spawn boxes dynamically
+        let prevCounts = { blue: 0, green: 0, waste: 0 };
+
+        const ctx = document.getElementById('pieChart').getContext('2d');
+        const pieChart = new Chart(ctx, {
+            type: 'doughnut', 
+            data: { labels: ['Blue', 'Green', 'Waste'], datasets: [{ data: [0, 0, 0], backgroundColor: ['#58a6ff', '#3fb950', '#8b949e'], borderColor: '#161b22', borderWidth: 3 }] },
+            options: { plugins: { legend: { display: false } }, cutout: '75%' }
+        });
+
+        // Controls the background CSS animation speed of the belt
+        function updateBeltAnimation(elementId, speedPercent, isRunning) {
+            const el = document.getElementById(elementId);
+            if (!isRunning || speedPercent === 0) {
+                el.style.animationPlayState = 'paused';
+            } else {
+                el.style.animationPlayState = 'running';
+                const duration = 100 / speedPercent; 
+                el.style.animationDuration = `${duration}s`;
+            }
+        }
+
+        // Spawns a colored box on the UI that flies across the belt
+        function spawnProductBox(color, trackId, speedPercent) {
+            if (speedPercent === 0) return; // Don't spawn if belt is dead
+            
+            const track = document.getElementById(trackId);
+            const box = document.createElement('div');
+            box.className = `product-box box-${color}`;
+            
+            // Adjust transit time based on belt speed (100% = 1.5 seconds)
+            const transitTime = 150 / speedPercent; 
+            box.style.animation = `slideBox ${transitTime}s linear forwards`;
+            
+            track.appendChild(box);
+            
+            // Destroy the HTML element after it leaves the belt
+            setTimeout(() => {
+                if (track.contains(box)) { track.removeChild(box); }
+            }, transitTime * 1000);
+        }
+
+        function calculateThroughput() {
+            const multiplier = parseInt(document.getElementById('time-scale').value);
+            const displayEl = document.getElementById('ui-throughput');
+            
+            if (globalUptime < 1 || globalTotal === 0) {
+                displayEl.innerText = "0.0";
+            } else {
+                const rate = (globalTotal / globalUptime) * multiplier;
+                displayEl.innerText = rate.toFixed(1);
+            }
+        }
+
+        socket.on('telemetry_update', function(data) {
+            
+            const isRunning = data.state.running && !data.state.estop_active;
+
+            // --- EDGE DETECTION FOR ITEM SPAWNING ---
+            // If the backend counter increased, fire a box across the screen!
+            if (data.counts.blue > prevCounts.blue) {
+                spawnProductBox('blue', 'track-entry', data.settings.entry_speed);
+            }
+            if (data.counts.green > prevCounts.green) {
+                spawnProductBox('green', 'track-entry', data.settings.entry_speed);
+            }
+            if (data.counts.waste > prevCounts.waste) {
+                // Waste items pass through to the Exit belt
+                spawnProductBox('waste', 'track-exit', data.settings.exit_speed);
+            }
+            // Update tracking variables
+            prevCounts = { blue: data.counts.blue, green: data.counts.green, waste: data.counts.waste };
+
+
+            // Sync UI State
+            const stateEl = document.getElementById('ui-state');
+            if (data.state.estop_active) {
+                stateEl.innerText = "E-STOP TRIPPED";
+                stateEl.className = "text-red";
+            } else if (data.state.running) {
+                stateEl.innerText = "RUNNING";
+                stateEl.className = "text-green";
+            } else {
+                stateEl.innerText = "STOPPED";
+                stateEl.className = "";
+            }
+
+            document.getElementById('ui-mode').innerText = data.state.mode;
+            document.getElementById('ui-msg').innerText = data.state.status_msg;
+
+            if (data.state.mode === "AUTO") {
+                document.querySelector('input[name="mode"][value="AUTO"]').checked = true;
+            } else {
+                document.querySelector('input[name="mode"][value="MANUAL"]').checked = true;
+            }
+
+            // Update Counters & Chart
+            document.getElementById('cnt-blue').innerText = data.counts.blue;
+            document.getElementById('cnt-green').innerText = data.counts.green;
+            document.getElementById('cnt-waste').innerText = data.counts.waste;
+            pieChart.data.datasets[0].data = [data.counts.blue, data.counts.green, data.counts.waste];
+            pieChart.update();
+
+            // Calculate Throughput
+            globalUptime = data.state.uptime || 0;
+            globalTotal = (data.counts.blue + data.counts.green + data.counts.waste);
+            calculateThroughput();
+
+            // Sync Settings & Visualizers
+            const entrySpd = data.settings.entry_speed;
+            const exitSpd = data.settings.exit_speed;
+            
+            document.getElementById('val-entry').innerText = entrySpd;
+            document.getElementById('val-exit').innerText = exitSpd;
+            document.getElementById('val-s1').innerText = data.settings.s1_delay;
+            document.getElementById('val-s2').innerText = data.settings.s2_delay;
+            document.getElementById('val-dur').innerText = data.settings.sorter_duration; // Restored label sync
+
+            document.getElementById('txt-entry-spd').innerText = `${entrySpd}%`;
+            document.getElementById('txt-exit-spd').innerText = `${exitSpd}%`;
+
+            updateBeltAnimation('anim-entry', entrySpd, isRunning);
+            updateBeltAnimation('anim-exit', exitSpd, isRunning);
+
+            // Render Terminal Logs
+            if (data.state.logs) {
+                const terminal = document.getElementById('terminal-log');
+                terminal.innerHTML = ""; 
+                data.state.logs.forEach(log => {
+                    const match = log.match(/\[(.*?)\] \[(.*?)\] (.*)/);
+                    if (match) {
+                        const time = match[1]; const type = match[2]; const msg = match[3];
+                        terminal.innerHTML += `<div class="log-entry"><span class="log-time">[${time}]</span> <span class="log-type-${type}">[${type}]</span> ${msg}</div>`;
+                    }
+                });
+            }
+        });
+
+        function setMode(modeValue) { socket.emit('set_mode', { mode: modeValue }); }
+        function updateSetting(settingKey, settingValue) { socket.emit('update_setting', { key: settingKey, value: settingValue }); }
+    </script>
+</body>
+</html>
