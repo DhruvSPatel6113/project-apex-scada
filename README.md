@@ -293,3 +293,12 @@ There are **no automated test suites** (`pytest`, `unittest`, etc.) in this repo
 - **E-Stop clear behavior**: In the Web UI (`handle_reset`), clicking **Reset Factory Logic** clears `estop_active` *and* resets counters/uptime. On the physical panel, clearing the NC `BTN_ESTOP` clears `estop_active`, while `BTN_RESET` resets counters/uptime.
 - **Hardcoded `SERVER_HOST`**: If Factory I/O fails to connect, check `SERVER_HOST = "172.16.87.165"` in `app.py`—it is not localhost by default.
 - **`MANUAL` mode**: When `system_state["mode"] == "MANUAL"`, `factory_io_loop()` still updates `uptime`, panel lights, and counters while `running` is `True`, but skips writing conveyor speeds and reading `VISION_SENSOR`.
+
+---
+
+## Output & Screenshots
+
+### Project Apex — Digital Twin SCADA Web HMI
+Real-time Flask + Socket.IO Web HMI with conveyor visualizers, parameter tuning sliders, and factory event terminal.
+
+![Project Apex — Digital Twin SCADA Web HMI](screenshots/output.png)
